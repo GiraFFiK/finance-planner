@@ -96,6 +96,14 @@ function getGoalDraftRequired(goalDraft) {
   return deadlineMonths > 0 && missing > 0 ? Math.ceil(missing / deadlineMonths) : 0;
 }
 
+function getCategoryLabel(categoryId) {
+  return expenseCategories.find((category) => category.id === categoryId)?.label || "Прочее";
+}
+
+function getPriorityLabel(priority) {
+  return priorityOptions.find((item) => item.value === priority)?.label || "Приоритет";
+}
+
 function useStoredState(key, initialValue) {
   const [value, setValue] = useState(() => {
     try {
@@ -610,6 +618,7 @@ function PeoplePage({
           <PersonBudgetCards model={model} selectedPersonId={selectedPersonId} onOpenPerson={onOpenPerson} />
         </div>
         <div className="right-column">
+          <PersonDetailPanel model={model} selectedPersonId={selectedPersonId} />
           <ContributionPanel
             members={model.members}
             contributionMode={contributionMode}
@@ -835,6 +844,220 @@ function PersonBudgetCards({ model, selectedPersonId = "", onOpenPerson }) {
       )}
     </section>
   );
+}
+
+function PersonDetailPanel({ model, selectedPersonId }) {
+  const person = model.personBudgets.find((item) => item.id === selectedPersonId) || model.personBudgets[0];
+  const member = model.members.find((item) => item.id === person?.id);
+
+  if (!person || !member) {
+    return (
+      <section className="panel person-detail-panel">
+        <EmptyState
+          icon={<Users size={20} />}
+          title="Выберите человека"
+          text="Откройте карточку участника, чтобы увидеть доход, расходы, цели и остаток."
+        />
+      </section>
+    );
+  }
+
+  const expenseRows = getPersonExpenseRows(model, person);
+  const goalRows = getPersonGoalRows(model, person);
+
+  return (
+    <section className="panel person-detail-panel" aria-label={`Подробный бюджет: ${displayName(member)}`}>
+      <div className="person-detail-hero">
+        <div>
+          <span className="avatar-dot" style={{ background: person.color }} />
+          <h2>{displayName(member)}</h2>
+          <p>{percent.format(person.share)} общего бюджета</p>
+        </div>
+        <strong className={person.remaining >= 0 ? "success-text" : "danger-text"}>
+          {formatMoney(person.remaining)}
+          <span>остаётся после целей и подушки</span>
+        </strong>
+      </div>
+
+      <div className="person-detail-metrics">
+        <div>
+          <span>Доход</span>
+          <strong>{formatMoney(person.income)}</strong>
+        </div>
+        <div>
+          <span>Обязательные</span>
+          <strong>{formatMoney(person.required)}</strong>
+        </div>
+        <div>
+          <span>На цели</span>
+          <strong>{formatMoney(person.goalContribution)}</strong>
+        </div>
+        <div>
+          <span>До накоплений</span>
+          <strong>{formatMoney(person.freeBeforeSavings)}</strong>
+        </div>
+      </div>
+
+      <div className="detail-section">
+        <div className="detail-section-title">
+          <h3>Куда тратит</h3>
+          <span>{formatMoney(person.required)} обязательных расходов</span>
+        </div>
+        {expenseRows.length === 0 ? (
+          <p className="inline-empty">Расходов пока нет.</p>
+        ) : (
+          <div className="detail-row-list">
+            {expenseRows.map((row) => (
+              <div className="detail-row" key={row.id}>
+                <span className="legend-dot" style={{ background: row.color }} />
+                <div>
+                  <strong>{row.title}</strong>
+                  <small>{row.meta}</small>
+                </div>
+                <b>{formatMoney(row.amount)}</b>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="detail-section">
+        <div className="detail-section-title">
+          <h3>Цели</h3>
+          <span>{formatMoney(person.goalContribution)} в месяц</span>
+        </div>
+        {goalRows.length === 0 ? (
+          <p className="inline-empty">Участнику пока не выделены взносы на цели.</p>
+        ) : (
+          <div className="detail-row-list">
+            {goalRows.map((goal) => (
+              <div className="detail-row goal-detail-row" key={goal.id}>
+                <span className="legend-dot" style={{ background: goal.color }} />
+                <div>
+                  <strong>{goal.title}</strong>
+                  <small>{goal.meta}</small>
+                </div>
+                <b>{formatMoney(goal.amount)} / мес.</b>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="person-balance-formula">
+        <span>Доход</span>
+        <strong>{formatMoney(person.income)}</strong>
+        <span>− обязательные</span>
+        <strong>{formatMoney(person.required)}</strong>
+        <span>− цели</span>
+        <strong>{formatMoney(person.goalContribution)}</strong>
+        <span>− подушка</span>
+        <strong>{formatMoney(person.cushionContribution)}</strong>
+        <span>= остаток</span>
+        <strong className={person.remaining >= 0 ? "success-text" : "danger-text"}>{formatMoney(person.remaining)}</strong>
+      </div>
+    </section>
+  );
+}
+
+function getPersonExpenseRows(model, person) {
+  const rows = [];
+
+  if (person.personalRequired > 0) {
+    rows.push({
+      id: "personal-required",
+      title: "Личные обязательные расходы",
+      meta: "из карточки человека",
+      amount: person.personalRequired,
+      color: "#68747d",
+    });
+  }
+
+  model.expenses
+    .filter((expense) => expense.ownerId === person.id && expense.plan > 0)
+    .forEach((expense) => {
+      rows.push({
+        id: `expense-${expense.id}`,
+        title: expense.title || getCategoryLabel(expense.category),
+        meta: getCategoryLabel(expense.category),
+        amount: expense.plan,
+        color: expense.color,
+      });
+    });
+
+  model.subscriptions.rows
+    .filter((subscription) => subscription.ownerId === person.id && getSubscriptionMonthlyAmount(subscription) > 0)
+    .forEach((subscription) => {
+      rows.push({
+        id: `subscription-${subscription.id}`,
+        title: subscription.title || "Подписка",
+        meta: "личная подписка",
+        amount: getSubscriptionMonthlyAmount(subscription),
+        color: "#7b61a8",
+      });
+    });
+
+  model.expenses
+    .filter((expense) => !expense.ownerId && expense.plan > 0)
+    .forEach((expense) => {
+      rows.push({
+        id: `common-expense-${expense.id}`,
+        title: expense.title || getCategoryLabel(expense.category),
+        meta: `общий расход, доля ${percent.format(person.share)}`,
+        amount: Math.round(expense.plan * person.share),
+        color: expense.color,
+      });
+    });
+
+  model.subscriptions.rows
+    .filter((subscription) => !subscription.ownerId && getSubscriptionMonthlyAmount(subscription) > 0)
+    .forEach((subscription) => {
+      rows.push({
+        id: `common-subscription-${subscription.id}`,
+        title: subscription.title || "Общая подписка",
+        meta: `общая подписка, доля ${percent.format(person.share)}`,
+        amount: Math.round(getSubscriptionMonthlyAmount(subscription) * person.share),
+        color: "#7b61a8",
+      });
+    });
+
+  return rows.filter((row) => row.amount > 0);
+}
+
+function getPersonGoalRows(model, person) {
+  return model.goals
+    .flatMap((goal) => {
+      if (goal.analysis?.missing <= 0) return [];
+
+      if (goal.type === "personal" && goal.ownerId === person.id) {
+        return [
+          {
+            id: `personal-goal-${goal.id}`,
+            title: goal.title || "Личная цель",
+            meta: `личная · ${getPriorityLabel(goal.priority)} · осталось ${formatMoney(goal.analysis.missing)}`,
+            amount: goal.analysis.recommended || 0,
+            color: goal.color,
+          },
+        ];
+      }
+
+      if (goal.type === "shared") {
+        const amount = goal.analysis?.contributionByMember?.[person.id] || 0;
+        if (amount <= 0) return [];
+        return [
+          {
+            id: `shared-goal-${goal.id}`,
+            title: goal.title || "Общая цель",
+            meta: `общая · ${getPriorityLabel(goal.priority)} · всего ${formatMoney(goal.analysis.recommended)} / мес.`,
+            amount,
+            color: goal.color,
+          },
+        ];
+      }
+
+      return [];
+    })
+    .filter((goal) => goal.amount > 0);
 }
 
 function OverviewGoals({ model, onOpenGoals }) {
